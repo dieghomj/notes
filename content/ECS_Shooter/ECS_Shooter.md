@@ -19,64 +19,56 @@ related:
 ---
 # ECS_Shooter
 
-> [!info] At a glance (2026-12-11)
-> The game now lives in **`td_project`** (repo `dieghomj/td_project`, latest work on branch `add/td_mechanics` @ `11e1e5e`). It is a **CoD-Zombies-style FPS with building**: defend generators, earn points from kills, spend them on wall-buy weapons and towers. Not classic tower defense.
-> **Open design problem:** the player can stand in one spot and shoot. Next work = mechanics that make them move (see *Plan* below).
+> [!info] At a glance (2026-12-11, evening)
+> The game now lives in **`td_project`** (repo `dieghomj/td_project`). It is a **CoD-Zombies-style FPS with building**: defend generators, earn points from kills, spend them on wall-buy weapons and towers. Not classic tower defense.
+> **Latest work:** branch `add/movement-mechanics` @ `2aded7f` (built on `add/td_mechanics` + merged `add/enemy-variance`). It adds reasons to move around the map: hand repair, a build phase, saboteur zombies, rotating gate surges and generator overloads. Builds clean (Debug + Release); **needs playtesting**.
 
 ---
 # 📍 Current state — td_project (2026-12-11)
 
-**Branches:** `master` ← map editor, survival level, weapons, effects, bone hitboxes · `add/td_mechanics` ← towers, generators, flow-field pathing, tower types (not merged) · `add/enemy-variance` ← zombie variants (tint/scale), off `master`.
+**Branches:** `master` ← map editor, survival level, weapons, effects, bone hitboxes · `add/td_mechanics` ← towers, generators, flow-field pathing, tower types · `add/enemy-variance` ← zombie variants (tint/scale) · **`add/movement-mechanics`** ← all of the above + the movement mechanics below (not merged to `master`).
 
 | Area | What works | Main files |
 |---|---|---|
 | ECS core | `CWorld` / sparse sets / queries (see foundation below) | `Source/ECS/*` |
 | Player | WASD, sprint, jump, regen health, points (start 500) | `CGame::UpdatePlayer`, `GameStruct::Player` |
 | Weapons | 7 guns (Pistol, SMG, Shotgun, Burst, Sniper w/ pierce, Minigun spin-up, Grenade Launcher), ADS, recoil, reload, tracers / muzzle / impact FX | `WeaponSystem`, `GameStruct::WeaponTable` |
-| Economy | +10 hit, +60 kill, +100 headshot kill; wall-buys (half price = ammo); timed ammo drops | `CGame::UpdatePickups` |
-| Zombies | skinned + animated, bone-tracked head/body hitboxes, walkers/runners, variants (other branch) | `ZombieSystem` |
-| Rounds | CoD-style: count `6+4(r-1)`, HP +100/round to r9 then ×1.1, runner %, break between rounds | `GameStruct::Round`, `CGame::UpdateRounds` |
-| Objectives | generators (2500 HP); all destroyed → GAME OVER; alarm + HUD health bars | `CGame::AddObjective`, `ApplyStructureDamage` |
-| Towers | build mode **B**, limit 8; **Gun** (fast) / **Missile** (splash, 1500) / **Laser** (pierce, 1200); TurretSet model | `TowerSystem`, `CGame::UpdateBuildMode` |
-| Zombie AI | flow field per target (`NavGrid`); chase the closest player/generator/tower by **path distance**; stuck >0.8 s → hit blocker or sidestep | `NavGrid`, `ZombieSystem::ChooseTarget` |
+| Economy | +10 hit, +60 kill, +100 headshot kill; wall-buys (half price = ammo); timed ammo drops; repair costs points; overload reward | `CGame::UpdatePickups` |
+| Zombies | skinned + animated, bone-tracked head/body hitboxes; variants **Walker, Runt, Toxic, Brute, Juggernaut, Saboteur** (tint/scale/speed/HP per kind) | `ZombieSystem`, `GameStruct::ZOMBIE_VARIANTS` |
+| Rounds | CoD-style: count `6+4(r-1)`, HP +100/round to r9 then ×1.1; **30 s build phase** between rounds (**G** starts early) | `GameStruct::Round`, `CGame::UpdateRounds` |
+| Objectives | generators (2500 HP); all destroyed → GAME OVER; alarm + HUD health bars; **repairable**; **overload events** | `CGame::AddObjective`, `ApplyStructureDamage` |
+| Towers | build mode **B**, limit 8; **Gun** (fast) / **Missile** (splash, 1500) / **Laser** (pierce, 1200); TurretSet model; **repairable** | `TowerSystem`, `CGame::UpdateBuildMode` |
+| Zombie AI | flow field per target (`NavGrid`); chase the closest player/generator/tower by **path distance**; stuck >0.8 s → hit blocker or sidestep; saboteurs only target generators | `NavGrid`, `ZombieSystem::ChooseTarget` |
+| Spawning | gates from the level; **rotating hot gate** gets most spawns | `CGame::SpawnZombie`, `PickNextHotGates` |
 | Levels | courtyard + maps from the map editor (`@player-start`, `@enemy-spawn` gates, generators, wall-buys) | `CGame::BuildLevelFromMap`, map editor |
-| Tools | ImGui "Game Debug" (level picker, tuning), nav/collider debug draw, model viewer, asset manifest editor (F9) | `CGame` debug UI, `CViewer` |
+| Tools | ImGui "Game Debug" (level picker, tuning for every mechanic below, spawn buttons), nav/collider debug draw, model viewer, asset manifest editor (F9) | `CGame` debug UI, `CViewer` |
 
-**Why standing still works today:** zombies come to wherever you are; towers need no upkeep; generators can't be repaired; ammo comes to you. Nothing on the map gets worse while you stay put.
+**Controls:** WASD / Shift / Space · LMB fire, RMB aim, R reload, 1–9 / wheel weapons · **E** interact (press = buy, **hold = repair / stabilize**) · **B** build mode · **G** start round early · Tab debug.
 
 ---
-# 🧭 Plan: give the player reasons to move (ideas 1, 4, 6, 7)
+# 🧭 Reasons to move — what's done (2026-12-11)
 
-> [!todo] Branch `add/movement-mechanics` off `add/td_mechanics`. Order: **1 → 6 → 4 → 7** (7 reuses 1's hold-E interaction). ~400–500 lines, mostly `CGame.cpp` + `GameStruct.h`. All numbers tunable in the Game Debug window.
+> [!success] All on `add/movement-mechanics`. Each item builds in Debug + Release and was checked with `--scene game --shot N` screenshots (forced spawns/events where needed). **None of it has been playtested by hand yet.**
 
-**Shared groundwork**
-- [ ] `PlayerInput.isInteractHeld` = `GetKey('E')` in `InputSystem` (today only `GetKeyDown`).
-- [ ] One interaction picker per frame, priority **overload > wall-buy > repair**, so E never does two things.
+| Commit | Mechanic | What the player does / sees |
+|---|---|---|
+| `8d1abcc` | **1 · Repair by hand** | Hold **E** near a damaged generator or tower: 150 HP/s for 50 pts per 100 HP. Green pulse while repairing. Generators never heal by themselves. |
+| `445d3fc` | **Build phase** | Break between rounds is **30 s** (first one 3 s). HUD `BUILD PHASE 0:24` + `[G] START ROUND  REPAIRS 50% OFF`. **G** skips it. Repairs are half price during it. |
+| `ca3bd60` | Merge `add/enemy-variance` | Zombie variants. Conflict in `ZombieSystem.cpp` resolved by using each variant's `animRate` (walkers 0.55) instead of the old walk-slowdown hack. |
+| `8bed160` + `3cc462c` | **Saboteur zombie** | Yellow, small, fast (3.0–3.4 m/s), fragile (0.45× HP), 1.5× damage, +150 pts. **Ignores player and towers, goes for generators.** Enters from the farthest non-hot gate. Toast `SABOTEUR INCOMING`. Glows orange along its body; a faint layer shows **through walls**. Small arrow at the screen edge when off screen. From round 3, 8 % per spawn, max 2 alive. |
+| `ca1d1dc` | **4 · Rotating gate surges** | From round 2 one gate is **hot** (two from round 6 with 3+ gates) and gets **70 %** of spawns; never the same gate twice in a row. Picked when the build phase starts and shown with a **red light pillar + ground ring** (faint through walls) and HUD `NEXT SURGE: SOUTH GATE`; dimmer pillar + `SURGE: …` during the round. |
+| `2aded7f` | **7 · Generator overload** | From round 3, every 45–70 s of round time, the generator farthest from the player overloads. **20 s** to reach it and **hold E 2.5 s** → +300 pts; otherwise it explodes for **40 % max HP**. Cyan flashing, cyan pillar + ring (faint through walls), HUD countdown + hold bar, cyan edge arrow when off screen. |
 
-**1 · Repair by hand** (generators + towers)
-- [ ] `RepairDef { rate = 150 HP/s, pointsPer100HP = 50, reach = 2.5 m }` in `GameStruct.h`.
-- [ ] `CGame::UpdateRepair(dt)`: nearest damaged, not-destroyed `Structure` within reach (edge distance) → prompt `[HOLD E] REPAIR GENERATOR 1840/2500`; while held, heal and charge points; stop at 0 points or full HP.
-- [ ] Feedback: green pulse in `UpdateStructures`; existing HUD bar shows progress. Generators never heal by themselves.
+**Interaction priority for E:** overload > wall-buy > repair (only one prompt per frame).
 
-**6 · Generators power towers**
-- [ ] `ObjectiveDef.powerRadius = 18 m`; helper `IsPowered(pos)` = any alive generator within radius (maps with no generators → always powered).
-- [ ] `CheckBuildSpot` → `"NO POWER"`; `UpdateTowers` skips unpowered towers (`Tower.powered`, recomputed each frame — ≤8 towers).
-- [ ] Visual: unpowered towers go dark; in build mode draw the power ring around each generator.
+**Design rules we settled on:** no floating text in the world — use glows, pillars and rings (with a faint through-wall layer) plus short HUD lines; edge-of-screen arrows only for things off screen.
 
-**4 · Rotating gate surges**
-- [ ] `StartNextRound` picks 1 hot gate (2 from round 6), never the same as last round; no-op on 1-gate maps.
-- [ ] `SpawnZombie`: 70 % of spawns from hot gates.
-- [ ] Warn during the break: light pillar on hot gates + toast `HORDE FROM THE NORTH` (direction from level center).
-
-**7 · Overload events**
-- [ ] `OverloadDef { firstRound = 3, interval 45–70 s, window = 20 s, hold = 2.5 s, failDamage = 40 % max HP, reward = 300 }`.
-- [ ] `CGame::UpdateOverload(dt)`: only during active rounds, one at a time; pick the alive generator farthest from the player.
-- [ ] Hold E for `hold` seconds at that generator → reward; time runs out → `ApplyStructureDamage` + explosion.
-- [ ] Warning: generator flashes blue/white, HUD countdown `GENERATOR OVERLOAD 14s` + on-screen marker (reuse `DrawStructureHUD` projection).
-
-**Check:** build in VS; playtest courtyard + one editor map: repair costs points, unpowered towers stop, hot gates match the warning, overload succeeds and fails as expected. Watch for: E conflicts near wall-buys, and maps where generators sit close together (power radius / overload too easy).
-
-> [!note] Ideas not picked yet: tower ammo/resupply, saboteur zombie (targets structures only), timed power-up drops.
+### Still to do
+- [ ] **6 · Generators power towers** (not started): towers only work within ~18 m of a standing generator; `"NO POWER"` in build mode; unpowered towers go dark; power rings in build mode.
+- [ ] **Playtest** all of the above: hold-E stabilize success (never tested — scripted runs can't press keys), 20 s overload window vs map size, 40 % fail damage, 70 % surge share, in-round pillar brightness, saboteur through-wall glow strength, repair cost (full generator ≈ 1250 pts, more than a tower).
+- [ ] Try on an editor map with **3+ gates and 2+ generators** — the courtyard has one generator, so "farthest generator" and "non-hot gate for saboteurs" are barely exercised there.
+- [ ] Merge `add/movement-mechanics` → `master` once it plays well.
+- [ ] Ideas not picked yet: tower ammo/resupply, timed power-up drops (Max Ammo / Double Points / Nuke).
 
 ---
 # 🕰️ Earlier notes (June 2026, ECS_Shooter phase)
@@ -174,7 +166,7 @@ Systems → CWorld.Query<...>(fn)
 - [x] make enemies damage main objective *(generators + towers)* ✅ 2026-12-11
 - [ ] create start menu
 - [x] create game over screen *(GAME OVER / YOU DIED)* ✅ 2026-12-11
-- [ ] give the player reasons to move *(see Plan above)*
+- [x] give the player reasons to move *(repair, build phase, saboteur, gate surges, overloads — see above; power-to-towers still open)* ✅ 2026-12-11
 - [ ] polish
 - [ ] publish
 
