@@ -7,8 +7,9 @@ tags:
   - Shooter
   - Project
 status: in-development
-updated: 2026-06-28
+updated: 2026-12-11
 related:
+  - "[[td_project - Viewer, Camera & Asset Manifest Editor]]"
   - "[[Entity Component System]]"
   - "[[Sparse Set - Component Storage]]"
   - "[[ECS Design]]"
@@ -18,7 +19,69 @@ related:
 ---
 # ECS_Shooter
 
-> [!info] At a glance
+> [!info] At a glance (2026-12-11)
+> The game now lives in **`td_project`** (repo `dieghomj/td_project`, latest work on branch `add/td_mechanics` @ `11e1e5e`). It is a **CoD-Zombies-style FPS with building**: defend generators, earn points from kills, spend them on wall-buy weapons and towers. Not classic tower defense.
+> **Open design problem:** the player can stand in one spot and shoot. Next work = mechanics that make them move (see *Plan* below).
+
+---
+# 📍 Current state — td_project (2026-12-11)
+
+**Branches:** `master` ← map editor, survival level, weapons, effects, bone hitboxes · `add/td_mechanics` ← towers, generators, flow-field pathing, tower types (not merged) · `add/enemy-variance` ← zombie variants (tint/scale), off `master`.
+
+| Area | What works | Main files |
+|---|---|---|
+| ECS core | `CWorld` / sparse sets / queries (see foundation below) | `Source/ECS/*` |
+| Player | WASD, sprint, jump, regen health, points (start 500) | `CGame::UpdatePlayer`, `GameStruct::Player` |
+| Weapons | 7 guns (Pistol, SMG, Shotgun, Burst, Sniper w/ pierce, Minigun spin-up, Grenade Launcher), ADS, recoil, reload, tracers / muzzle / impact FX | `WeaponSystem`, `GameStruct::WeaponTable` |
+| Economy | +10 hit, +60 kill, +100 headshot kill; wall-buys (half price = ammo); timed ammo drops | `CGame::UpdatePickups` |
+| Zombies | skinned + animated, bone-tracked head/body hitboxes, walkers/runners, variants (other branch) | `ZombieSystem` |
+| Rounds | CoD-style: count `6+4(r-1)`, HP +100/round to r9 then ×1.1, runner %, break between rounds | `GameStruct::Round`, `CGame::UpdateRounds` |
+| Objectives | generators (2500 HP); all destroyed → GAME OVER; alarm + HUD health bars | `CGame::AddObjective`, `ApplyStructureDamage` |
+| Towers | build mode **B**, limit 8; **Gun** (fast) / **Missile** (splash, 1500) / **Laser** (pierce, 1200); TurretSet model | `TowerSystem`, `CGame::UpdateBuildMode` |
+| Zombie AI | flow field per target (`NavGrid`); chase the closest player/generator/tower by **path distance**; stuck >0.8 s → hit blocker or sidestep | `NavGrid`, `ZombieSystem::ChooseTarget` |
+| Levels | courtyard + maps from the map editor (`@player-start`, `@enemy-spawn` gates, generators, wall-buys) | `CGame::BuildLevelFromMap`, map editor |
+| Tools | ImGui "Game Debug" (level picker, tuning), nav/collider debug draw, model viewer, asset manifest editor (F9) | `CGame` debug UI, `CViewer` |
+
+**Why standing still works today:** zombies come to wherever you are; towers need no upkeep; generators can't be repaired; ammo comes to you. Nothing on the map gets worse while you stay put.
+
+---
+# 🧭 Plan: give the player reasons to move (ideas 1, 4, 6, 7)
+
+> [!todo] Branch `add/movement-mechanics` off `add/td_mechanics`. Order: **1 → 6 → 4 → 7** (7 reuses 1's hold-E interaction). ~400–500 lines, mostly `CGame.cpp` + `GameStruct.h`. All numbers tunable in the Game Debug window.
+
+**Shared groundwork**
+- [ ] `PlayerInput.isInteractHeld` = `GetKey('E')` in `InputSystem` (today only `GetKeyDown`).
+- [ ] One interaction picker per frame, priority **overload > wall-buy > repair**, so E never does two things.
+
+**1 · Repair by hand** (generators + towers)
+- [ ] `RepairDef { rate = 150 HP/s, pointsPer100HP = 50, reach = 2.5 m }` in `GameStruct.h`.
+- [ ] `CGame::UpdateRepair(dt)`: nearest damaged, not-destroyed `Structure` within reach (edge distance) → prompt `[HOLD E] REPAIR GENERATOR 1840/2500`; while held, heal and charge points; stop at 0 points or full HP.
+- [ ] Feedback: green pulse in `UpdateStructures`; existing HUD bar shows progress. Generators never heal by themselves.
+
+**6 · Generators power towers**
+- [ ] `ObjectiveDef.powerRadius = 18 m`; helper `IsPowered(pos)` = any alive generator within radius (maps with no generators → always powered).
+- [ ] `CheckBuildSpot` → `"NO POWER"`; `UpdateTowers` skips unpowered towers (`Tower.powered`, recomputed each frame — ≤8 towers).
+- [ ] Visual: unpowered towers go dark; in build mode draw the power ring around each generator.
+
+**4 · Rotating gate surges**
+- [ ] `StartNextRound` picks 1 hot gate (2 from round 6), never the same as last round; no-op on 1-gate maps.
+- [ ] `SpawnZombie`: 70 % of spawns from hot gates.
+- [ ] Warn during the break: light pillar on hot gates + toast `HORDE FROM THE NORTH` (direction from level center).
+
+**7 · Overload events**
+- [ ] `OverloadDef { firstRound = 3, interval 45–70 s, window = 20 s, hold = 2.5 s, failDamage = 40 % max HP, reward = 300 }`.
+- [ ] `CGame::UpdateOverload(dt)`: only during active rounds, one at a time; pick the alive generator farthest from the player.
+- [ ] Hold E for `hold` seconds at that generator → reward; time runs out → `ApplyStructureDamage` + explosion.
+- [ ] Warning: generator flashes blue/white, HUD countdown `GENERATOR OVERLOAD 14s` + on-screen marker (reuse `DrawStructureHUD` projection).
+
+**Check:** build in VS; playtest courtyard + one editor map: repair costs points, unpowered towers stop, hot gates match the warning, overload succeeds and fails as expected. Watch for: E conflicts near wall-buys, and maps where generators sit close together (power radius / overload too easy).
+
+> [!note] Ideas not picked yet: tower ammo/resupply, saboteur zombie (targets structures only), timed power-up drops.
+
+---
+# 🕰️ Earlier notes (June 2026, ECS_Shooter phase)
+
+> [!info] At a glance (historical)
 > A DirectX 11 FPS wave-shooter, mid **OOP → ECS** rewrite. Working now: render pipeline (`RenderSystem`), camera-relative player movement (`MovementSystem` + `InputSystem`), **shooting** (`WeaponSystem` w/ minigun spin-up), enemy spawn + velocity-facing, and bullet↔enemy collision (`CollisionSystem`). Next: enemy despawn / wave scaling + perf pass (see [[ECS Render Pipeline - Performance]]); then enemies damaging the base.
 > ⚠️ Not leak-free: 2 known leaks open + 1 new (see *Known memory leaks* below). Architecture theory: [[Entity Component System]] · storage: [[Sparse Set - Component Storage]] · debugging log: [[ECS Render Pipeline - Bugs & Fixes]] · perf: [[ECS Render Pipeline - Performance]].
 
@@ -106,11 +169,12 @@ Systems → CWorld.Query<...>(fn)
 - [x] make player move ✅ 2026-06-22
 - [x] make player shoot ✅ 2026-06-22
 - [x] appear random enemies ✅ 2026-06-22
-- [ ] make enemies interact with bullets *(see [[ECS_Shooter - Collision Slice]])*
+- [x] make enemies interact with bullets *(bone-tracked hitboxes in td_project)* ✅ 2026-12-11
 - [ ] make a lot of enemies appear *(perf: enemy-leak despawn, per-frame cbuffer hoist, instancing — see [[ECS Render Pipeline - Performance]])*
-- [ ] make enemies damage main objective ⏳ 2026-06-15
+- [x] make enemies damage main objective *(generators + towers)* ✅ 2026-12-11
 - [ ] create start menu
-- [ ] create clear/game over screen
+- [x] create game over screen *(GAME OVER / YOU DIED)* ✅ 2026-12-11
+- [ ] give the player reasons to move *(see Plan above)*
 - [ ] polish
 - [ ] publish
 
