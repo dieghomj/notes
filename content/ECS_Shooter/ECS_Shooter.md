@@ -21,7 +21,7 @@ related:
 
 > [!info] At a glance (2026-12-11, evening)
 > The game now lives in **`td_project`** (repo `dieghomj/td_project`). It is a **CoD-Zombies-style FPS with building**: defend generators, earn points from kills, spend them on wall-buy weapons and towers. Not classic tower defense.
-> **Latest work:** branch `add/movement-mechanics` @ `2aded7f` (built on `add/td_mechanics` + merged `add/enemy-variance`). It adds reasons to move around the map: hand repair, a build phase, saboteur zombies, rotating gate surges and generator overloads. Builds clean (Debug + Release); **needs playtesting**.
+> **Latest work:** branch `add/movement-mechanics` @ `be47b96` (built on `add/td_mechanics` + merged `add/enemy-variance`). It adds reasons to move around the map: hand repair, a build phase, saboteur zombies, rotating gate surges, generator overloads and generator-powered towers. All four picked ideas (1, 4, 6, 7) are done. Builds clean (Debug + Release); **needs playtesting**.
 
 ---
 # 📍 Current state — td_project (2026-12-11)
@@ -37,7 +37,7 @@ related:
 | Zombies | skinned + animated, bone-tracked head/body hitboxes; variants **Walker, Runt, Toxic, Brute, Juggernaut, Saboteur** (tint/scale/speed/HP per kind) | `ZombieSystem`, `GameStruct::ZOMBIE_VARIANTS` |
 | Rounds | CoD-style: count `6+4(r-1)`, HP +100/round to r9 then ×1.1; **30 s build phase** between rounds (**G** starts early) | `GameStruct::Round`, `CGame::UpdateRounds` |
 | Objectives | generators (2500 HP); all destroyed → GAME OVER; alarm + HUD health bars; **repairable**; **overload events** | `CGame::AddObjective`, `ApplyStructureDamage` |
-| Towers | build mode **B**, limit 8; **Gun** (fast) / **Missile** (splash, 1500) / **Laser** (pierce, 1200); TurretSet model; **repairable** | `TowerSystem`, `CGame::UpdateBuildMode` |
+| Towers | build mode **B**, limit 8; **Gun** (fast) / **Missile** (splash, 1500) / **Laser** (pierce, 1200); TurretSet model; **repairable**; **need generator power (18 m)** | `TowerSystem`, `CGame::UpdateBuildMode` |
 | Zombie AI | flow field per target (`NavGrid`); chase the closest player/generator/tower by **path distance**; stuck >0.8 s → hit blocker or sidestep; saboteurs only target generators | `NavGrid`, `ZombieSystem::ChooseTarget` |
 | Spawning | gates from the level; **rotating hot gate** gets most spawns | `CGame::SpawnZombie`, `PickNextHotGates` |
 | Levels | courtyard + maps from the map editor (`@player-start`, `@enemy-spawn` gates, generators, wall-buys) | `CGame::BuildLevelFromMap`, map editor |
@@ -58,14 +58,14 @@ related:
 | `8bed160` + `3cc462c` | **Saboteur zombie** | Yellow, small, fast (3.0–3.4 m/s), fragile (0.45× HP), 1.5× damage, +150 pts. **Ignores player and towers, goes for generators.** Enters from the farthest non-hot gate. Toast `SABOTEUR INCOMING`. Glows orange along its body; a faint layer shows **through walls**. Small arrow at the screen edge when off screen. From round 3, 8 % per spawn, max 2 alive. |
 | `ca1d1dc` | **4 · Rotating gate surges** | From round 2 one gate is **hot** (two from round 6 with 3+ gates) and gets **70 %** of spawns; never the same gate twice in a row. Picked when the build phase starts and shown with a **red light pillar + ground ring** (faint through walls) and HUD `NEXT SURGE: SOUTH GATE`; dimmer pillar + `SURGE: …` during the round. |
 | `2aded7f` | **7 · Generator overload** | From round 3, every 45–70 s of round time, the generator farthest from the player overloads. **20 s** to reach it and **hold E 2.5 s** → +300 pts; otherwise it explodes for **40 % max HP**. Cyan flashing, cyan pillar + ring (faint through walls), HUD countdown + hold bar, cyan edge arrow when off screen. |
+| `be47b96` | **6 · Generators power towers** | A tower only works within **18 m** of a standing generator. Build mode shows a yellow ring around each generator and refuses spots outside with `NO POWER - BUILD NEAR A GENERATOR`. When a generator dies, its towers stop firing, go dark, get a blinking red light, and a `TOWER LOST POWER` toast shows. Maps with no generators: always powered. Radius slider in Game Debug. |
 
 **Interaction priority for E:** overload > wall-buy > repair (only one prompt per frame).
 
 **Design rules we settled on:** no floating text in the world — use glows, pillars and rings (with a faint through-wall layer) plus short HUD lines; edge-of-screen arrows only for things off screen.
 
 ### Still to do
-- [ ] **6 · Generators power towers** (not started): towers only work within ~18 m of a standing generator; `"NO POWER"` in build mode; unpowered towers go dark; power rings in build mode.
-- [ ] **Playtest** all of the above: hold-E stabilize success (never tested — scripted runs can't press keys), 20 s overload window vs map size, 40 % fail damage, 70 % surge share, in-round pillar brightness, saboteur through-wall glow strength, repair cost (full generator ≈ 1250 pts, more than a tower).
+- [ ] **Playtest** all of the above: 18 m power radius vs map size, hold-E stabilize success (never tested — scripted runs can't press keys), 20 s overload window vs map size, 40 % fail damage, 70 % surge share, in-round pillar brightness, saboteur through-wall glow strength, repair cost (full generator ≈ 1250 pts, more than a tower).
 - [ ] Try on an editor map with **3+ gates and 2+ generators** — the courtyard has one generator, so "farthest generator" and "non-hot gate for saboteurs" are barely exercised there.
 - [ ] Merge `add/movement-mechanics` → `master` once it plays well.
 - [ ] Ideas not picked yet: tower ammo/resupply, timed power-up drops (Max Ammo / Double Points / Nuke).
@@ -166,7 +166,7 @@ Systems → CWorld.Query<...>(fn)
 - [x] make enemies damage main objective *(generators + towers)* ✅ 2026-12-11
 - [ ] create start menu
 - [x] create game over screen *(GAME OVER / YOU DIED)* ✅ 2026-12-11
-- [x] give the player reasons to move *(repair, build phase, saboteur, gate surges, overloads — see above; power-to-towers still open)* ✅ 2026-12-11
+- [x] give the player reasons to move *(repair, build phase, saboteur, gate surges, overloads, power to towers — see above)* ✅ 2026-12-11
 - [ ] polish
 - [ ] publish
 
